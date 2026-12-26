@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14.0)
-project(68040 VERSION 2.0.0)
+project(68040 VERSION 2.1.0)
 
 include(cmake/bin2h.cmake)
 include(cmake/verstring.cmake)
@@ -25,3 +25,5 @@ target_link_options(68040.library PRIVATE -ffreestanding -nostdlib -nostartfiles
 target_link_libraries(68040.library devicetree)
 
 set_target_properties(68040.library PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ldscript.lds)
+
+install(FILES ${CMAKE_BINARY_DIR}/68040.library.h DESTINATION .)
