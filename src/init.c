@@ -20,8 +20,6 @@
 
 #include "base.h"
 
-UBYTE rom_end;
-
 ULONG L_Expunge(struct Library * LibraryBase asm("a6"))
 {
     /* This is rom based device. no expunge here */
