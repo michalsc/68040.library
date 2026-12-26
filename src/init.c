@@ -176,9 +176,9 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
 
         if (DeviceTreeBase)
         {
-            const char *cmdline = DT_GetPropValue(DT_FindProperty(DT_OpenKey("/chosen"), "bootargs"));
+            int vbr_move = !!DT_FindProperty(DT_OpenKey("/emu68"), "move-vbr");
 
-            if (FindToken(cmdline, "vbr_move"))
+            if (vbr_move)
             {
                 RawDoFmt("[68040] VBR move requested\n", NULL, (APTR)putch, NULL);
 
