@@ -13,6 +13,9 @@ struct Emu040Base {
     APTR            emu_CachePostDMA_old;
 };
 
+#define bug(string, ...) \
+    do { ULONG args[] = {0, __VA_ARGS__}; kprintf(string, &args[1]); } while(0)
+
 #define MANUFACTURER_ID     0x6d73
 #define PRODUCT_ID          0x01
 #define SERIAL_NUMBER       0x4c32

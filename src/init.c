@@ -15,12 +15,14 @@
 #include <proto/expansion.h>
 #include <proto/devicetree.h>
 
+#include <common/compiler.h>
+
 #include <libraries/configregs.h>
 #include <libraries/configvars.h>
 
 #include "base.h"
 
-ULONG L_Expunge(struct Library * LibraryBase asm("a6"))
+ULONG L_Expunge(REGARG(struct Library * LibraryBase, "a6"))
 {
     /* This is rom based device. no expunge here */
     if (LibraryBase->lib_OpenCnt > 0)
@@ -31,12 +33,12 @@ ULONG L_Expunge(struct Library * LibraryBase asm("a6"))
     return 0;
 }
 
-APTR L_ExtFunc(struct Library * LibraryBase asm("a6"))
+APTR L_ExtFunc(REGARG(struct Library * LibraryBase, "a6"))
 {
     return LibraryBase;
 }
 
-struct Library * L_Open(ULONG version asm("d0"), struct Library * LibraryBase asm("a6"))
+struct Library * L_Open(REGARG(ULONG version, "d0"), REGARG(struct Library * LibraryBase, "a6"))
 {
     LibraryBase->lib_OpenCnt++;
     LibraryBase->lib_Flags &= ~LIBF_DELEXP;
@@ -44,7 +46,7 @@ struct Library * L_Open(ULONG version asm("d0"), struct Library * LibraryBase as
     return LibraryBase;
 }
 
-ULONG L_Close(struct Library * LibraryBase asm("a6"))
+ULONG L_Close(REGARG(struct Library * LibraryBase, "a6"))
 {
     LibraryBase->lib_OpenCnt--;
     
@@ -54,12 +56,39 @@ ULONG L_Close(struct Library * LibraryBase asm("a6"))
 extern const char deviceName[];
 extern const char deviceIdString[];
 
-static void putch(UBYTE data asm("d0"), APTR ignore asm("a3"))
+struct PutCharData {
+    int position;
+    char buffer[256];
+};
+
+static void putch(REGARG(UBYTE data, "d0"), REGARG(struct PutCharData* chdata, "a3"))
 {
-    *(UBYTE*)0xdeadbeef = data;
+    chdata->buffer[chdata->position++] = data;
+    /*
+        Emu68 prints the string up to its NUL. A full buffer is handed over one
+        byte early and terminated, otherwise the output ran past the buffer into
+        whatever followed it on the stack (garbage every 256 characters).
+    */
+    if (data == 0 || chdata->position == sizeof(chdata->buffer) - 1) {
+        chdata->buffer[chdata->position] = 0;
+        *(char**)0xbfff04 = chdata->buffer;
+        chdata->position = 0;
+    }
+
+#if USE_RAWPUTCHAR
+    asm volatile("move.l 4.w, a6; jsr -516(a6)"::"d"(data):"a6");
+#endif
 }
 
-APTR Init(struct ExecBase *SysBase asm("a6"))
+void kprintf(REGARG(const char * msg, "a0"), REGARG(void * args, "a1")) 
+{
+    struct ExecBase *SysBase = *(struct ExecBase **)4UL;
+    struct PutCharData data;
+    data.position = 0;
+    RawDoFmt(msg, args, (APTR)putch, (APTR)&data);
+}
+
+APTR Init(REGARG(struct ExecBase *SysBase, "a6"))
 {
     struct Emu040Base *LibraryBase = NULL;
     struct ExpansionBase *ExpansionBase = NULL;
@@ -102,25 +131,18 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
         LibraryBase->emu_CachePreDMA = emu68_CachePreDMA;
         LibraryBase->emu_CachePostDMA = emu68_CachePostDMA;
 
-        {
-            UWORD new_flags = SysBase->AttnFlags & 0x8000;
-            int has_fpu = (SysBase->AttnFlags & (AFF_FPU40 | AFF_68881 | AFF_68882)) != 0;
+        UWORD new_flags = SysBase->AttnFlags & 0x8000;
+        int has_fpu = (SysBase->AttnFlags & (AFF_FPU40 | AFF_68881 | AFF_68882)) != 0;
 
-            new_flags |= AFF_68010 | AFF_68020 | AFF_68030 | AFF_68040;
+        new_flags |= AFF_68010 | AFF_68020 | AFF_68030 | AFF_68040;
 
-            if (has_fpu) {
-                new_flags |= AFF_FPU40 | AFF_68881 | AFF_68882;
-            }
-
-            ULONG args[] = {
-                SysBase->AttnFlags,
-                new_flags
-            };
-
-            RawDoFmt("[68040] Found AttnFlags = %08lx. Setting to to %08lx\n", args, (APTR)putch, NULL);
-
-            SysBase->AttnFlags = new_flags;
+        if (has_fpu) {
+            new_flags |= AFF_FPU40 | AFF_68881 | AFF_68882;
         }
+
+        bug("[68040] Found AttnFlags = %08lx. Setting to to %08lx\n", SysBase->AttnFlags, new_flags);
+
+        SysBase->AttnFlags = new_flags;
 
         DeviceTreeBase = OpenResource("devicetree.resource");
 
@@ -130,7 +152,7 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
 
             if (vbr_move)
             {
-                RawDoFmt("[68040] VBR move requested\n", NULL, (APTR)putch, NULL);
+                bug("[68040] VBR move requested\n");
 
                 APTR vbr_old;
                 APTR old_stack = SuperState();
@@ -143,7 +165,7 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
 
                     asm volatile("movec %0, vbr"::"r"(vbr_new));
                     
-                    RawDoFmt("[68040] VBR moved to %08lx\n", &vbr_new, (APTR)putch, NULL);
+                    bug("[68040] VBR moved to %08lx\n", (ULONG)vbr_new);
                 }
 
                 if (old_stack != NULL)
@@ -158,24 +180,11 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
         LibraryBase->emu_CachePreDMA_old = SetFunction((struct Library *)SysBase, -0x2fa, LibraryBase->emu_CachePreDMA);
         LibraryBase->emu_CachePostDMA_old = SetFunction((struct Library *)SysBase, -0x300, LibraryBase->emu_CachePostDMA);
 
-        {
-            ULONG args[] = {
-                (ULONG)LibraryBase->emu_CachePreDMA_old, (ULONG)LibraryBase->emu_CachePreDMA
-            };
-
-            RawDoFmt("[68040] Patched CachePreDMA @ %08lx with %08lx\n", args, (APTR)putch, NULL);
-        }
-        {
-            ULONG args[] = {
-                (ULONG)LibraryBase->emu_CachePostDMA_old, (ULONG)LibraryBase->emu_CachePostDMA
-            };
-
-            RawDoFmt("[68040] Patched CachePostDMA @ %08lx with %08lx\n", args, (APTR)putch, NULL);
-        }
+        bug("[68040] Patched CachePreDMA @ %08lx with %08lx\n", (ULONG)LibraryBase->emu_CachePreDMA_old, (ULONG)LibraryBase->emu_CachePreDMA);
+        bug("[68040] Patched CachePostDMA @ %08lx with %08lx\n", (ULONG)LibraryBase->emu_CachePostDMA_old, (ULONG)LibraryBase->emu_CachePostDMA);
     }
 
     CloseLibrary((struct Library*)ExpansionBase);
-
 
     return LibraryBase;
 }
